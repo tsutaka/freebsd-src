@@ -91,6 +91,7 @@ int	fsize = 0;		/* fragment size */
 int	bsize = 0;		/* block size */
 int	maxbsize = 0;		/* maximum clustering */
 int	maxblkspercg = MAXBLKSPERCG; /* maximum blocks per cylinder group */
+uint64_t iorate = 0;		/* initialization I/O rate limit, bytes/sec */
 int	minfree = MINFREE;	/* free space threshold */
 int	metaspace;		/* space held for metadata blocks */
 int	opt = DEFAULTOPT;	/* optimization preference (space or time) */
@@ -125,14 +126,23 @@ main(int argc, char *argv[])
 	int ch, rval;
 	size_t i;
 	char part_name;		/* partition name, default to full disk */
+	char *endp;
 
 	part_name = 'c';
 	reserved = 0;
 	while ((ch = getopt(argc, argv,
-	    "EJL:NO:RS:T:UXa:b:c:d:e:f:g:h:i:jk:lm:no:p:r:s:tu")) != -1)
+	    "EI:JL:NO:RS:T:UXa:b:c:d:e:f:g:h:i:jk:lm:no:p:r:s:tu")) != -1)
 		switch (ch) {
 		case 'E':
 			Eflag = 1;
+			break;
+		case 'I':
+			if (optarg[0] == '-')
+				errx(1, "invalid I/O rate: %s", optarg);
+			errno = 0;
+			iorate = strtoull(optarg, &endp, 10);
+			if (errno != 0 || *endp != '\0' || iorate == 0)
+				errx(1, "invalid I/O rate: %s", optarg);
 			break;
 		case 'J':
 			Jflag = 1;
@@ -293,6 +303,10 @@ main(int argc, char *argv[])
 		default:
 			usage();
 		}
+
+	if (iorate != 0 && Oflag == 1)
+		errx(1, "-I is not supported with UFS1");
+
 	argc -= optind;
 	argv += optind;
 
@@ -463,6 +477,7 @@ usage(void)
 	    " [device-type]");
 	fprintf(stderr, "where fsoptions are:\n");
 	fprintf(stderr, "\t-E Erase previous disk content\n");
+	fprintf(stderr, "\t-I average initialization I/O rate in bytes/sec\n");
 	fprintf(stderr, "\t-J Enable journaling via gjournal\n");
 	fprintf(stderr, "\t-L volume label to add to superblock\n");
 	fprintf(stderr,

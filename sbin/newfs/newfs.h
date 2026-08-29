@@ -95,6 +95,7 @@ extern int	fsize;		/* fragment size */
 extern int	bsize;		/* block size */
 extern int	maxbsize;	/* maximum clustering */
 extern int	maxblkspercg;	/* maximum blocks per cylinder group */
+extern uint64_t	iorate;		/* initialization I/O rate limit */
 extern int	minfree;	/* free space threshold */
 extern int	metaspace;	/* space held for metadata blocks */
 extern int	opt;		/* optimization preference (space or time) */

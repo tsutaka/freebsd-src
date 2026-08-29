@@ -48,6 +48,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <err.h>
+#include <errno.h>
 #include <grp.h>
 #include <limits.h>
 #include <signal.h>
@@ -95,6 +96,8 @@ static struct	csum *fscs;
 
 static caddr_t iobuf;
 static long iobufsize;
+static uint64_t throttle_bytes;
+static struct timespec throttle_start;
 static ufs2_daddr_t alloc(int size, int mode);
 static int charsperline(void);
 static void clrblock(struct fs *, unsigned char *, int);
@@ -105,6 +108,7 @@ static int isblock(struct fs *, unsigned char *, int);
 static void iput(union dinode *, ino_t);
 static int makedir(struct direct *, int);
 static void setblock(struct fs *, unsigned char *, int);
+static void throttle_io(uint64_t);
 static void wtfs(ufs2_daddr_t, int, char *);
 static u_int32_t newfs_random(void);
 
@@ -592,11 +596,24 @@ retry:
 		exit(38);
 	}
 	/*
+	 * Initialize rate accounting and record the I/O start time.
+	 */
+	if (iorate != 0 && !Nflag) {
+		throttle_bytes = 0;
+		if (clock_gettime(CLOCK_MONOTONIC, &throttle_start) != 0)
+			err(1, "clock_gettime");
+	}
+	/*
 	 * Write out all the cylinder groups and backup superblocks.
 	 */
 	for (cg = 0; cg < sblock.fs_ncg; cg++) {
-		if (!Nflag)
+		if (!Nflag) {
 			initcg(cg, utime);
+			if (iorate != 0)
+				throttle_io((uint64_t)sblock.fs_cssize +
+					sblock.fs_sbsize +
+					sblock.fs_cgsize + iobufsize);
+		}
 		j = snprintf(tmpbuf, sizeof(tmpbuf), " %jd%s",
 		    (intmax_t)fsbtodb(&sblock, cgsblock(&sblock, cg)),
 		    cg < (sblock.fs_ncg-1) ? "," : "");
@@ -1175,6 +1192,49 @@ setblock(struct fs *fs, unsigned char *cp, int h)
 	default:
 		fprintf(stderr, "setblock bad fs_frag %d\n", fs->fs_frag);
 		return;
+	}
+}
+
+static void
+throttle_io(uint64_t bytes)
+{
+	struct timespec now, delay;
+	uint64_t sec, rem, nsec;
+	int64_t elapsed_sec, elapsed_nsec;
+
+	if (UINT64_MAX - throttle_bytes < bytes)
+		errx(1, "I/O accounting overflow");
+	throttle_bytes += bytes;
+
+	sec = throttle_bytes / iorate;
+	rem = throttle_bytes % iorate;
+	nsec = (uint64_t)((__uint128_t)rem * 1000000000ULL / iorate);
+
+	if (clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+		err(1, "clock_gettime");
+
+	elapsed_sec = now.tv_sec - throttle_start.tv_sec;
+	elapsed_nsec = now.tv_nsec - throttle_start.tv_nsec;
+	if (elapsed_nsec < 0) {
+		elapsed_sec--;
+		elapsed_nsec += 1000000000L;
+	}
+
+	if (elapsed_sec > (int64_t)sec ||
+	    (elapsed_sec == (int64_t)sec &&
+	    elapsed_nsec >= (int64_t)nsec))
+		return;
+
+	delay.tv_sec = sec - elapsed_sec;
+	delay.tv_nsec = nsec - elapsed_nsec;
+	if (delay.tv_nsec < 0) {
+		delay.tv_sec--;
+		delay.tv_nsec += 1000000000L;
+	}
+
+	while (nanosleep(&delay, &delay) != 0) {
+		if (errno != EINTR)
+			err(1, "nanosleep");
 	}
 }
 
